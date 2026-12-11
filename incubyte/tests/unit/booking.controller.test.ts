@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
     cancelBooking: vi.fn(),
     createBooking: vi.fn(),
     findBookings: vi.fn(),
+    findBookingById: vi.fn(),
     startSession: vi.fn(),
     withTransaction: vi.fn(),
     endSession: vi.fn()
@@ -33,6 +34,7 @@ vi.mock("../../src/models/booking.model.js", () => ({
     Booking: {
         create: mocks.createBooking,
         find: mocks.findBookings,
+        findById: mocks.findBookingById,
         findOneAndUpdate: mocks.cancelBooking
     }
 }));
@@ -600,11 +602,13 @@ describe("Booking Controller", () => {
                 params: { id: mockBooking._id },
                 user: { _id: userId }
             } as unknown as Request;
+            mocks.findBookingById.mockResolvedValue(mockBooking);
+            mocks.findById.mockResolvedValue(mockEvent);
             mocks.cancelBooking.mockResolvedValue({
                 ...mockBooking,
                 status: "cancelled"
             });
-            mocks.findByIdAndUpdate.mockResolvedValue({
+            mocks.findOneAndUpdate.mockResolvedValue({
                 ...mockEvent,
                 seatsAvailable: 12
             });
@@ -613,6 +617,11 @@ describe("Booking Controller", () => {
         it("should cancel the user's booking and return its seats", async () => {
             await cancelBooking(req, res as unknown as Response);
 
+            expect(mocks.findBookingById).toHaveBeenCalledWith(
+                mockBooking._id,
+                null,
+                { session }
+            );
             expect(mocks.cancelBooking).toHaveBeenCalledWith(
                 {
                     _id: mockBooking._id,
@@ -622,8 +631,11 @@ describe("Booking Controller", () => {
                 { $set: { status: "cancelled" } },
                 { new: true, session }
             );
-            expect(mocks.findByIdAndUpdate).toHaveBeenCalledWith(
-                mockEvent._id,
+            expect(mocks.findOneAndUpdate).toHaveBeenCalledWith(
+                {
+                    _id: mockEvent._id,
+                    dateAndTime: { $gt: now }
+                },
                 { $inc: { seatsAvailable: mockBooking.tickets } },
                 expect.objectContaining({ session })
             );
@@ -647,12 +659,13 @@ describe("Booking Controller", () => {
         });
 
         it("should return 404 when the booking is not owned by the user or is not active", async () => {
-            mocks.cancelBooking.mockResolvedValue(null);
+            mocks.findBookingById.mockResolvedValue(null);
 
             await cancelBooking(req, res as unknown as Response);
 
             expect(res.status).toHaveBeenCalledWith(404);
-            expect(mocks.findByIdAndUpdate).not.toHaveBeenCalled();
+            expect(mocks.cancelBooking).not.toHaveBeenCalled();
+            expect(mocks.findOneAndUpdate).not.toHaveBeenCalled();
         });
 
         it("should reject a request without a booking id", async () => {
