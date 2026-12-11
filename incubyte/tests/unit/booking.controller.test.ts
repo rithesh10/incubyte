@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
     findById: vi.fn(),
     findByIdAndUpdate: vi.fn(),
     findOneAndUpdate: vi.fn(),
+    cancelBooking: vi.fn(),
     createBooking: vi.fn(),
     findBookings: vi.fn(),
     startSession: vi.fn(),
@@ -24,14 +25,15 @@ vi.mock("../../src/models/event.model.js", () => ({
     Event: {
         findById: mocks.findById,
         findByIdAndUpdate: mocks.findByIdAndUpdate,
-        findOneAndUpdate: mocks.findOneAndUpdate
+        findOneAndUpdate: mocks.findOneAndUpdate,
     }
 }));
 
 vi.mock("../../src/models/booking.model.js", () => ({
     Booking: {
         create: mocks.createBooking,
-        find: mocks.findBookings
+        find: mocks.findBookings,
+        findOneAndUpdate: mocks.cancelBooking
     }
 }));
 
@@ -48,7 +50,7 @@ vi.mock("mongoose", async (importOriginal) => {
     };
 });
 
-import { addSeats, bookTickets, getMyBookings } from "../../src/controllers/booking.controller.js";
+import { addSeats, bookTickets, cancelBooking, getMyBookings } from "../../src/controllers/booking.controller.js";
 
 describe("Booking Controller", () => {
 
@@ -584,6 +586,91 @@ describe("Booking Controller", () => {
             await getMyBookings(req, res as unknown as Response);
 
             expect(res.status).toHaveBeenCalledWith(500);
+        });
+    });
+
+    // ==========================================
+    // CANCEL BOOKING
+    // ==========================================
+
+    describe("Cancel Booking", () => {
+        beforeEach(() => {
+            req = {
+                ...req,
+                params: { id: mockBooking._id },
+                user: { _id: userId }
+            } as unknown as Request;
+            mocks.cancelBooking.mockResolvedValue({
+                ...mockBooking,
+                status: "cancelled"
+            });
+            mocks.findByIdAndUpdate.mockResolvedValue({
+                ...mockEvent,
+                seatsAvailable: 12
+            });
+        });
+
+        it("should cancel the user's booking and return its seats", async () => {
+            await cancelBooking(req, res as unknown as Response);
+
+            expect(mocks.cancelBooking).toHaveBeenCalledWith(
+                {
+                    _id: mockBooking._id,
+                    userId,
+                    status: "confirmed"
+                },
+                { $set: { status: "cancelled" } },
+                { new: true, session }
+            );
+            expect(mocks.findByIdAndUpdate).toHaveBeenCalledWith(
+                mockEvent._id,
+                { $inc: { seatsAvailable: mockBooking.tickets } },
+                expect.objectContaining({ session })
+            );
+            expect(res.status).toHaveBeenCalledWith(200);
+            expect(res.json).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    booking: expect.objectContaining({ status: "cancelled" })
+                })
+            );
+            expect(mocks.withTransaction).toHaveBeenCalled();
+            expect(mocks.endSession).toHaveBeenCalled();
+        });
+
+        it("should reject unauthenticated cancellation requests", async () => {
+            req = { ...req, user: undefined } as unknown as Request;
+
+            await cancelBooking(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(401);
+            expect(mocks.cancelBooking).not.toHaveBeenCalled();
+        });
+
+        it("should return 404 when the booking is not owned by the user or is not active", async () => {
+            mocks.cancelBooking.mockResolvedValue(null);
+
+            await cancelBooking(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(404);
+            expect(mocks.findByIdAndUpdate).not.toHaveBeenCalled();
+        });
+
+        it("should reject a request without a booking id", async () => {
+            req = { ...req, params: { id: undefined } } as unknown as Request;
+
+            await cancelBooking(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(400);
+            expect(mocks.cancelBooking).not.toHaveBeenCalled();
+        });
+
+        it("should return 500 when cancellation fails", async () => {
+            mocks.cancelBooking.mockRejectedValue(new Error("Database error"));
+
+            await cancelBooking(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(500);
+            expect(mocks.endSession).toHaveBeenCalled();
         });
     });
 
