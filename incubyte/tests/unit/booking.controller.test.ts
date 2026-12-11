@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
     findByIdAndUpdate: vi.fn(),
     findOneAndUpdate: vi.fn(),
     createBooking: vi.fn(),
+    findBookings: vi.fn(),
     startSession: vi.fn(),
     withTransaction: vi.fn(),
     endSession: vi.fn()
@@ -29,7 +30,8 @@ vi.mock("../../src/models/event.model.js", () => ({
 
 vi.mock("../../src/models/booking.model.js", () => ({
     Booking: {
-        create: mocks.createBooking
+        create: mocks.createBooking,
+        find: mocks.findBookings
     }
 }));
 
@@ -46,7 +48,7 @@ vi.mock("mongoose", async (importOriginal) => {
     };
 });
 
-import { addSeats, bookTickets } from "../../src/controllers/booking.controller.js";
+import { addSeats, bookTickets, getMyBookings } from "../../src/controllers/booking.controller.js";
 
 describe("Booking Controller", () => {
 
@@ -525,6 +527,61 @@ describe("Booking Controller", () => {
             mocks.findByIdAndUpdate.mockRejectedValue(new Error("Database error"));
 
             await addSeats(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(500);
+        });
+    });
+
+    // ==========================================
+    // GET MY BOOKINGS
+    // ==========================================
+
+    describe("Get My Bookings", () => {
+        const userBookings = [mockBooking];
+
+        beforeEach(() => {
+            req = {
+                ...req,
+                user: { _id: userId }
+            } as unknown as Request;
+        });
+
+        it("should return bookings belonging to the authenticated user", async () => {
+            mocks.findBookings.mockResolvedValue(userBookings);
+
+            await getMyBookings(req, res as unknown as Response);
+
+            expect(mocks.findBookings).toHaveBeenCalledWith({ userId });
+            expect(res.status).toHaveBeenCalledWith(200);
+            expect(res.json).toHaveBeenCalledWith(
+                expect.objectContaining({ bookings: userBookings })
+            );
+        });
+
+        it("should return an empty array when the user has no bookings", async () => {
+            mocks.findBookings.mockResolvedValue([]);
+
+            await getMyBookings(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(200);
+            expect(res.json).toHaveBeenCalledWith(
+                expect.objectContaining({ bookings: [] })
+            );
+        });
+
+        it("should reject unauthenticated requests", async () => {
+            req = { ...req, user: undefined } as unknown as Request;
+
+            await getMyBookings(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(401);
+            expect(mocks.findBookings).not.toHaveBeenCalled();
+        });
+
+        it("should return 500 when retrieving bookings fails", async () => {
+            mocks.findBookings.mockRejectedValue(new Error("Database error"));
+
+            await getMyBookings(req, res as unknown as Response);
 
             expect(res.status).toHaveBeenCalledWith(500);
         });
