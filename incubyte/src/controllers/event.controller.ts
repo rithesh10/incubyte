@@ -239,6 +239,22 @@ const updateEvent = async (req: Request, res: Response) => {
 
 
 const deleteEvent = async (req: Request, res: Response) => {
+    try {
+        const {id}=req.params;
+        const deleteEvent=await Event.findByIdAndDelete(id);
+        if(deleteEvent)
+        {
+            return res.status(200).json({message:"deleted event successfylly"});
+
+        }
+        else{
+            return res.status(404).json({message:"event not found"})
+        }
+    
+    } catch (error:any) {
+        return res.status(500).json({message:"deletion failed"+String(e)})
+        
+    }
 
 };
 
