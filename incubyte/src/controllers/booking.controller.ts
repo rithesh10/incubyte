@@ -5,7 +5,7 @@ import { Booking } from "../models/booking.model.js";
 
  type AuthenticatedRequest = Request & {
         user?: {
-            userId?: string;
+            _id?: string;
             role?: "user" | "admin";
         };
         };
@@ -20,7 +20,7 @@ const bookTickets = async (req: AuthenticatedRequest, res: Response) => {
     }
 
     const eventId = req.params.id;
-    const userId = req.user?.userId;
+    const userId = req.user?._id;
     if (!eventId || !userId) {
         return res.status(400).json({ message: "Event and authenticated user are required" });
     }
@@ -162,8 +162,37 @@ const addSeats = async (req: AuthenticatedRequest, res: Response) => {
     }
 };
 
-const getMyBookings = async (req: Request, res: Response) => {
+const getMyBookings = async (
+    req: AuthenticatedRequest,
+    res: Response
+) => {
+    try {
+        const userId = req.user?._id;
 
+        // Ensure the request belongs to an authenticated user.
+        if (!userId) {
+            return res.status(401).json({
+                message: "Unauthorized"
+            });
+        }
+
+        // Retrieve only the authenticated user's bookings.
+        const bookings = await Booking.find({
+            userId: userId
+        });
+
+        return res.status(200).json({
+            message: "Bookings retrieved successfully",
+            bookings
+        });
+
+    } catch (error) {
+        console.error("Failed to retrieve bookings:", error);
+
+        return res.status(500).json({
+            message: "Internal server error"
+        });
+    }
 };
 
 const cancelBooking = async (req: Request, res: Response) => {
