@@ -1,0 +1,440 @@
+import {
+    describe,
+    it,
+    expect,
+    vi,
+    beforeEach,
+    afterEach
+} from "vitest";
+
+import type { Request, Response } from "express";
+
+const mocks = vi.hoisted(() => ({
+    findById: vi.fn(),
+    findOneAndUpdate: vi.fn(),
+    createBooking: vi.fn(),
+    startSession: vi.fn(),
+    withTransaction: vi.fn(),
+    endSession: vi.fn()
+}));
+
+vi.mock("../../src/models/event.model.js", () => ({
+    Event: {
+        findById: mocks.findById,
+        findOneAndUpdate: mocks.findOneAndUpdate
+    }
+}));
+
+vi.mock("../../src/models/booking.model.js", () => ({
+    Booking: {
+        create: mocks.createBooking
+    }
+}));
+
+vi.mock("mongoose", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("mongoose")>();
+
+    return {
+        ...actual,
+        startSession: mocks.startSession,
+        default: {
+            ...actual.default,
+            startSession: mocks.startSession
+        }
+    };
+});
+
+import { bookTickets } from "../../src/controllers/booking.controller.js";
+
+describe("Booking Controller", () => {
+
+    const now = new Date("2027-01-01T10:00:00Z");
+
+    const userId = "507f1f77bcf86cd799439012";
+
+    const mockEvent = {
+        _id: "507f1f77bcf86cd799439011",
+        eventCode: "EVT001",
+        name: "Music Festival",
+        venue: "Hyderabad",
+        category: "Concert",
+        dateAndTime: new Date("2027-02-01T18:00:00Z"),
+        ticketPrice: 500,
+        seatsAvailable: 10
+    };
+
+    const mockBooking = {
+        _id: "507f1f77bcf86cd799439013",
+        userId: userId,
+        eventId: mockEvent._id,
+        tickets: 2,
+        totalPrice: 1000,
+        status: "confirmed",
+        bookingDate: now
+    };
+
+    const session = {
+        withTransaction: mocks.withTransaction,
+        endSession: mocks.endSession
+    };
+
+    let req: Request;
+
+    const res = {
+        status: vi.fn(),
+        json: vi.fn()
+    };
+
+    beforeEach(() => {
+        vi.resetAllMocks();
+
+        res.status.mockReturnThis();
+        res.json.mockReturnThis();
+
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(now);
+
+        req = {
+            params: {
+                id: mockEvent._id
+            },
+            body: {
+                tickets: 2
+            },
+            user: {
+                userId: userId
+            }
+        } as unknown as Request;
+
+        mocks.startSession.mockResolvedValue(session);
+
+        mocks.withTransaction.mockImplementation(
+            async (callback: () => Promise<unknown>) => {
+                return await callback();
+            }
+        );
+
+        mocks.endSession.mockResolvedValue(undefined);
+
+        mocks.findById.mockResolvedValue(mockEvent);
+
+        mocks.findOneAndUpdate.mockResolvedValue({
+            ...mockEvent,
+            seatsAvailable: 8
+        });
+
+        mocks.createBooking.mockResolvedValue([mockBooking]);
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+
+    // ==========================================
+    // BOOK TICKETS
+    // ==========================================
+
+    describe("Book Tickets", () => {
+
+        it("should book tickets successfully", async () => {
+
+            await bookTickets(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(201);
+
+            expect(res.json).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    booking: mockBooking
+                })
+            );
+        });
+
+
+        it("should decrease available seats atomically", async () => {
+
+            await bookTickets(req, res as unknown as Response);
+
+            expect(mocks.findOneAndUpdate).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    _id: mockEvent._id,
+                    seatsAvailable: {
+                        $gte: 2
+                    },
+                    dateAndTime: {
+                        $gt: now
+                    }
+                }),
+                expect.objectContaining({
+                    $inc: {
+                        seatsAvailable: -2
+                    }
+                }),
+                expect.objectContaining({
+                    new: true,
+                    session: session
+                })
+            );
+        });
+
+
+        it("should allow booking all remaining seats", async () => {
+
+            req.body = {
+                tickets: 10
+            };
+
+            mocks.findOneAndUpdate.mockResolvedValue({
+                ...mockEvent,
+                seatsAvailable: 0
+            });
+
+            mocks.createBooking.mockResolvedValue([
+                {
+                    ...mockBooking,
+                    tickets: 10,
+                    totalPrice: 5000
+                }
+            ]);
+
+            await bookTickets(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(201);
+
+            expect(mocks.findOneAndUpdate).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    seatsAvailable: {
+                        $gte: 10
+                    }
+                }),
+                expect.objectContaining({
+                    $inc: {
+                        seatsAvailable: -10
+                    }
+                }),
+                expect.any(Object)
+            );
+        });
+
+
+        it.each([
+            0,
+            -1,
+            -5,
+            2.5,
+            "2",
+            "abc",
+            null,
+            undefined,
+            NaN,
+            Infinity,
+            true
+        ])("should reject invalid ticket quantity: %s", async (tickets) => {
+
+            req.body = {
+                tickets: tickets
+            };
+
+            await bookTickets(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(400);
+
+            expect(mocks.findOneAndUpdate).not.toHaveBeenCalled();
+
+            expect(mocks.createBooking).not.toHaveBeenCalled();
+        });
+
+
+        it("should reject booking when tickets exceed available seats", async () => {
+
+            req.body = {
+                tickets: 15
+            };
+
+            mocks.findOneAndUpdate.mockResolvedValue(null);
+
+            await bookTickets(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(409);
+
+            expect(mocks.createBooking).not.toHaveBeenCalled();
+        });
+
+
+        it("should reject booking for a sold-out event", async () => {
+
+            mocks.findById.mockResolvedValue({
+                ...mockEvent,
+                seatsAvailable: 0
+            });
+
+            mocks.findOneAndUpdate.mockResolvedValue(null);
+
+            await bookTickets(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(409);
+
+            expect(mocks.createBooking).not.toHaveBeenCalled();
+        });
+
+
+        it("should return 404 when the event does not exist", async () => {
+
+            mocks.findById.mockResolvedValue(null);
+
+            mocks.findOneAndUpdate.mockResolvedValue(null);
+
+            await bookTickets(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(404);
+
+            expect(mocks.createBooking).not.toHaveBeenCalled();
+        });
+
+
+        it.each([
+            new Date("2026-12-01T10:00:00Z"),
+            now
+        ])("should reject booking for an event that has started: %s", async (date) => {
+
+            mocks.findById.mockResolvedValue({
+                ...mockEvent,
+                dateAndTime: date
+            });
+
+            mocks.findOneAndUpdate.mockResolvedValue(null);
+
+            await bookTickets(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(409);
+
+            expect(mocks.createBooking).not.toHaveBeenCalled();
+        });
+
+
+        it("should calculate the correct total booking price", async () => {
+
+            req.body = {
+                tickets: 3
+            };
+
+            await bookTickets(req, res as unknown as Response);
+
+            expect(mocks.createBooking).toHaveBeenCalledWith(
+                [
+                    expect.objectContaining({
+                        tickets: 3,
+                        totalPrice: 1500
+                    })
+                ],
+                expect.objectContaining({
+                    session: session
+                })
+            );
+        });
+
+
+        it("should store the correct booking details", async () => {
+
+            await bookTickets(req, res as unknown as Response);
+
+            expect(mocks.createBooking).toHaveBeenCalledWith(
+                [
+                    expect.objectContaining({
+                        userId: userId,
+                        eventId: mockEvent._id,
+                        tickets: 2,
+                        totalPrice: 1000,
+                        status: "confirmed",
+                        bookingDate: now
+                    })
+                ],
+                expect.objectContaining({
+                    session: session
+                })
+            );
+        });
+
+
+        it("should reject booking when seats become unavailable during the operation", async () => {
+
+            // Seats were available when the event was retrieved.
+            mocks.findById.mockResolvedValue({
+                ...mockEvent,
+                seatsAvailable: 10
+            });
+
+            // Another request may have booked the remaining seats.
+            mocks.findOneAndUpdate.mockResolvedValue(null);
+
+            await bookTickets(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(409);
+
+            expect(mocks.createBooking).not.toHaveBeenCalled();
+        });
+
+
+        it("should execute booking operations within a transaction", async () => {
+
+            await bookTickets(req, res as unknown as Response);
+
+            expect(mocks.startSession).toHaveBeenCalled();
+
+            expect(mocks.withTransaction).toHaveBeenCalled();
+
+            expect(mocks.findOneAndUpdate).toHaveBeenCalledWith(
+                expect.any(Object),
+                expect.any(Object),
+                expect.objectContaining({
+                    session: session
+                })
+            );
+
+            expect(mocks.createBooking).toHaveBeenCalledWith(
+                expect.any(Array),
+                expect.objectContaining({
+                    session: session
+                })
+            );
+
+            expect(mocks.endSession).toHaveBeenCalled();
+        });
+
+
+        it("should return 500 when database operation fails", async () => {
+
+            mocks.findById.mockRejectedValue(
+                new Error("Database error")
+            );
+
+            mocks.findOneAndUpdate.mockRejectedValue(
+                new Error("Database error")
+            );
+
+            await bookTickets(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(500);
+
+            expect(mocks.createBooking).not.toHaveBeenCalled();
+
+            expect(mocks.endSession).toHaveBeenCalled();
+        });
+
+
+        it("should return 500 when booking record creation fails", async () => {
+
+            mocks.createBooking.mockRejectedValue(
+                new Error("Booking creation failed")
+            );
+
+            await bookTickets(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(500);
+
+            expect(mocks.endSession).toHaveBeenCalled();
+        });
+
+    });
+
+});
