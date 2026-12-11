@@ -63,7 +63,20 @@ const createEvent = async (req: Request, res: Response) => {
 };
 
 const getEvents = async (req: Request, res: Response) => {
+  try {
+    // Only show events that have not started yet.
+    const events = await Event.find({
+      dateAndTime: { $gt: new Date() },
+    });
 
+    return res.status(200).json({
+      message: "Upcoming events retrieved successfully",
+      events,
+    });
+  } catch (error) {
+    console.error("Failed to retrieve events:", error);
+    return res.status(500).json({ message: "Internal server error" });
+  }
 };
 
 const searchEvents = async (req: Request, res: Response) => {
