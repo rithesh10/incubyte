@@ -26,9 +26,10 @@ const register=async(req:Request,res:Response)=>{
             passwordHash:String(hashedPassword),
             role:role   
         });
+        const {passwordHash:passwordHash,...safeUser}=user.toObject();
         if(user)
         {
-           return res.status(201).json({message:"User created successfully", user:user});
+           return res.status(201).json({message:"User created successfully", user:safeUser});
         }
         return res.status(400).json({message:"use cannot resistred"})
 
