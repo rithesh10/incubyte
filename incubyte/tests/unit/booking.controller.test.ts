@@ -11,6 +11,7 @@ import type { Request, Response } from "express";
 
 const mocks = vi.hoisted(() => ({
     findById: vi.fn(),
+    findByIdAndUpdate: vi.fn(),
     findOneAndUpdate: vi.fn(),
     createBooking: vi.fn(),
     startSession: vi.fn(),
@@ -21,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../src/models/event.model.js", () => ({
     Event: {
         findById: mocks.findById,
+        findByIdAndUpdate: mocks.findByIdAndUpdate,
         findOneAndUpdate: mocks.findOneAndUpdate
     }
 }));
@@ -44,7 +46,7 @@ vi.mock("mongoose", async (importOriginal) => {
     };
 });
 
-import { bookTickets } from "../../src/controllers/booking.controller.js";
+import { addSeats, bookTickets } from "../../src/controllers/booking.controller.js";
 
 describe("Booking Controller", () => {
 
@@ -435,6 +437,97 @@ describe("Booking Controller", () => {
             expect(mocks.endSession).toHaveBeenCalled();
         });
 
+    });
+
+    // ==========================================
+    // ADD SEATS
+    // ==========================================
+
+    describe("Add Seats", () => {
+        it("should add seats for an admin", async () => {
+            req = {
+                ...req,
+                body: { seats: 5 },
+                user: { userId, role: "admin" }
+            } as unknown as Request;
+            const updatedEvent = { ...mockEvent, seatsAvailable: 15 };
+            mocks.findByIdAndUpdate.mockResolvedValue(updatedEvent);
+
+            await addSeats(req, res as unknown as Response);
+
+            expect(mocks.findByIdAndUpdate).toHaveBeenCalledWith(
+                mockEvent._id,
+                { $inc: { seatsAvailable: 5 } },
+                { new: true, runValidators: true }
+            );
+            expect(res.status).toHaveBeenCalledWith(200);
+            expect(res.json).toHaveBeenCalledWith(
+                expect.objectContaining({ event: updatedEvent })
+            );
+        });
+
+        it("should reject unauthenticated requests", async () => {
+            req = { ...req, user: undefined } as unknown as Request;
+
+            await addSeats(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(401);
+            expect(mocks.findByIdAndUpdate).not.toHaveBeenCalled();
+        });
+
+        it("should reject non-admin users", async () => {
+            req = {
+                ...req,
+                user: { userId, role: "user" }
+            } as unknown as Request;
+
+            await addSeats(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(403);
+            expect(mocks.findByIdAndUpdate).not.toHaveBeenCalled();
+        });
+
+        it.each([0, -1, 2.5, "5", null, undefined, NaN, Infinity])(
+            "should reject invalid seat quantity: %s",
+            async (seats) => {
+                req = {
+                    ...req,
+                    body: { seats },
+                    user: { userId, role: "admin" }
+                } as unknown as Request;
+
+                await addSeats(req, res as unknown as Response);
+
+                expect(res.status).toHaveBeenCalledWith(400);
+                expect(mocks.findByIdAndUpdate).not.toHaveBeenCalled();
+            }
+        );
+
+        it("should return 404 when the event does not exist", async () => {
+            req = {
+                ...req,
+                body: { seats: 5 },
+                user: { userId, role: "admin" }
+            } as unknown as Request;
+            mocks.findByIdAndUpdate.mockResolvedValue(null);
+
+            await addSeats(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(404);
+        });
+
+        it("should return 500 when the database update fails", async () => {
+            req = {
+                ...req,
+                body: { seats: 5 },
+                user: { userId, role: "admin" }
+            } as unknown as Request;
+            mocks.findByIdAndUpdate.mockRejectedValue(new Error("Database error"));
+
+            await addSeats(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(500);
+        });
     });
 
 });
