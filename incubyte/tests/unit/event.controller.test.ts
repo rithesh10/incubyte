@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../src/models/event.model.js", () => ({
-    EVENT: {
+    Event: {
         create: mocks.create,
         find: mocks.find,
         findOne: mocks.findOne,
