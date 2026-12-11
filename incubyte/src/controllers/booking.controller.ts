@@ -3,7 +3,15 @@ import mongoose from "mongoose";
 import { Event } from "../models/event.model.js";
 import { Booking } from "../models/booking.model.js";
 
-const bookTickets = async (req: Request, res: Response) => {
+ type AuthenticatedRequest = Request & {
+        user?: {
+            userId?: string;
+            role?: "user" | "admin";
+        };
+        };
+
+
+const bookTickets = async (req: AuthenticatedRequest, res: Response) => {
     const { tickets } = req.body;
 
     // Require a positive whole-number quantity; do not coerce strings or booleans.
@@ -12,7 +20,7 @@ const bookTickets = async (req: Request, res: Response) => {
     }
 
     const eventId = req.params.id;
-    const userId = (req as Request & { user?: { userId?: string } }).user?.userId;
+    const userId = req.user?.userId;
     if (!eventId || !userId) {
         return res.status(400).json({ message: "Event and authenticated user are required" });
     }
@@ -91,8 +99,67 @@ const bookTickets = async (req: Request, res: Response) => {
     }
 };
 
-const addSeats = async (req: Request, res: Response) => {
+const addSeats = async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const { id } = req.params;
+        const { seats } = req.body;
 
+        // Verify authentication.
+        if (!req.user) {
+            return res.status(401).json({
+                message: "Unauthorized"
+            });
+        }
+
+        // Only administrators can add seats.
+        if (req.user.role !== "admin") {
+            return res.status(403).json({
+                message: "Admin access required"
+            });
+        }
+
+        // Validate the number of seats being added.
+        if (
+            typeof seats !== "number" ||
+            !Number.isSafeInteger(seats) ||
+            seats <= 0
+        ) {
+            return res.status(400).json({
+                message: "Seats must be a positive integer"
+            });
+        }
+
+        // Atomically increment available seats to avoid race conditions.
+        const updatedEvent = await Event.findByIdAndUpdate(
+            id,
+            {
+                $inc: {
+                    seatsAvailable: seats
+                }
+            },
+            {
+                new: true,
+                runValidators: true
+            }
+        );
+
+        if (!updatedEvent) {
+            return res.status(404).json({
+                message: "Event not found"
+            });
+        }
+
+        return res.status(200).json({
+            message: "Seats added successfully",
+            event: updatedEvent
+        });
+    } catch (error) {
+        console.error("Failed to add seats:", error);
+
+        return res.status(500).json({
+            message: "Internal server error"
+        });
+    }
 };
 
 const getMyBookings = async (req: Request, res: Response) => {
