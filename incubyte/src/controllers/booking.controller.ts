@@ -2,7 +2,6 @@ import type { Request, Response } from "express";
 import mongoose from "mongoose";
 import { Event } from "../models/event.model.js";
 import { Booking } from "../models/booking.model.js";
-import { MongoClient } from "mongodb";
 
 type AuthenticatedRequest = Request & {
     user?: {
@@ -22,7 +21,10 @@ const bookTickets = async (req: AuthenticatedRequest, res: Response) => {
 
     const eventId = req.params.id;
     const userId = req.user?._id;
-    if (!eventId || !userId) {
+    if (!userId) {
+        return res.status(401).json({ message: "Authentication required" });
+    }
+    if (typeof eventId !== "string" || eventId.length === 0) {
         return res.status(400).json({ message: "Event and authenticated user are required" });
     }
 

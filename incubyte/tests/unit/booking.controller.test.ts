@@ -110,7 +110,7 @@ describe("Booking Controller", () => {
                 tickets: 2
             },
             user: {
-                userId: userId
+                _id: userId
             }
         } as unknown as Request;
 
@@ -156,6 +156,15 @@ describe("Booking Controller", () => {
                     booking: mockBooking
                 })
             );
+        });
+
+        it("should reject booking when the user is not authenticated", async () => {
+            req = { ...req, user: undefined } as unknown as Request;
+
+            await bookTickets(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(401);
+            expect(mocks.startSession).not.toHaveBeenCalled();
         });
 
 
