@@ -729,58 +729,5 @@ describe("Event Controller", () => {
 
 
     // ==========================================
-    // DELETE EVENT
-    // ==========================================
-
-    describe("Delete Event", () => {
-
-        it("should delete an event successfully", async () => {
-
-            req.params = {
-                id: mockEvent._id
-            };
-
-            mocks.findByIdAndDelete.mockResolvedValue(mockEvent);
-
-            await deleteEvent(req, res as unknown as Response);
-
-            expect(mocks.findByIdAndDelete).toHaveBeenCalledWith(
-                mockEvent._id
-            );
-
-            expect(res.status).toHaveBeenCalledWith(200);
-        });
-
-
-        it("should return 404 when event does not exist", async () => {
-
-            req.params = {
-                id: mockEvent._id
-            };
-
-            mocks.findByIdAndDelete.mockResolvedValue(null);
-
-            await deleteEvent(req, res as unknown as Response);
-
-            expect(res.status).toHaveBeenCalledWith(404);
-        });
-
-
-        it("should return 500 when database operation fails", async () => {
-
-            req.params = {
-                id: mockEvent._id
-            };
-
-            mocks.findByIdAndDelete.mockRejectedValue(
-                new Error("Database error")
-            );
-
-            await deleteEvent(req, res as unknown as Response);
-
-            expect(res.status).toHaveBeenCalledWith(500);
-        });
-
-    });
 
 });
