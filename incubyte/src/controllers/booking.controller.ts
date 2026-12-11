@@ -2,13 +2,14 @@ import type { Request, Response } from "express";
 import mongoose from "mongoose";
 import { Event } from "../models/event.model.js";
 import { Booking } from "../models/booking.model.js";
+import { MongoClient } from "mongodb";
 
- type AuthenticatedRequest = Request & {
-        user?: {
-            _id?: string;
-            role?: "user" | "admin";
-        };
-        };
+type AuthenticatedRequest = Request & {
+    user?: {
+        _id?: string;
+        role?: "user" | "admin";
+    };
+};
 
 
 const bookTickets = async (req: AuthenticatedRequest, res: Response) => {
@@ -195,10 +196,168 @@ const getMyBookings = async (
     }
 };
 
-const cancelBooking = async (req: Request, res: Response) => {
+const cancelBooking = async (
+    req: AuthenticatedRequest,
+    res: Response
+) => {
+    let session: mongoose.ClientSession | undefined;
 
+    try {
+        const { id } = req.params;
+        const userId = req.user?._id;
+
+        if (!userId) {
+            return res.status(401).json({
+                message: "Unauthorized"
+            });
+        }
+
+        if (!id) {
+            return res.status(400).json({
+                message: "Booking ID is required"
+            });
+        }
+
+        session = await mongoose.startSession();
+
+        const cancelledBooking = await session.withTransaction(async () => {
+
+            // Retrieve the booking within the transaction.
+            const booking = await Booking.findById(
+                id,
+                null,
+                { session }
+            );
+
+            if (!booking) {
+                throw Object.assign(
+                    new Error("Booking not found"),
+                    { statusCode: 404 }
+                );
+            }
+
+            // Verify booking ownership.
+            if (String(booking.userId) !== String(userId)) {
+                throw Object.assign(
+                    new Error("You cannot cancel another user's booking"),
+                    { statusCode: 403 }
+                );
+            }
+
+            // Prevent duplicate cancellations.
+            if (booking.status === "cancelled") {
+                throw Object.assign(
+                    new Error("Booking is already cancelled"),
+                    { statusCode: 409 }
+                );
+            }
+
+            // Retrieve the associated event.
+            const event = await Event.findById(
+                booking.eventId,
+                null,
+                { session }
+            );
+
+            if (!event) {
+                throw Object.assign(
+                    new Error("Event not found"),
+                    { statusCode: 404 }
+                );
+            }
+
+            // Cancellation is allowed only before the event starts.
+            if (event.dateAndTime <= new Date()) {
+                throw Object.assign(
+                    new Error("Event has already started"),
+                    { statusCode: 409 }
+                );
+            }
+
+            // Atomically cancel only a confirmed booking.
+            const updatedBooking = await Booking.findOneAndUpdate(
+                {
+                    _id: booking._id,
+                    userId: userId,
+                    status: "confirmed"
+                },
+                {
+                    $set: {
+                        status: "cancelled"
+                    }
+                },
+                {
+                    new: true,
+                    session
+                }
+            );
+
+            if (!updatedBooking) {
+                throw Object.assign(
+                    new Error("Booking cancellation failed"),
+                    { statusCode: 409 }
+                );
+            }
+
+            // Atomically restore the number of tickets originally booked.
+            const updatedEvent = await Event.findOneAndUpdate(
+                {
+                    _id: booking.eventId,
+                    dateAndTime: { $gt: new Date() }
+                },
+                {
+                    $inc: {
+                        seatsAvailable: booking.tickets
+                    }
+                },
+                {
+                    new: true,
+                    session
+                }
+            );
+
+            // If seat restoration fails, the booking update is rolled back.
+            if (!updatedEvent) {
+                throw Object.assign(
+                    new Error("Unable to restore available seats"),
+                    { statusCode: 409 }
+                );
+            }
+
+            return updatedBooking;
+        });
+
+        // Send the response only after the transaction commits.
+        return res.status(200).json({
+            message: "Booking cancelled successfully",
+            booking: cancelledBooking
+        });
+
+    } catch (error: unknown) {
+
+        if (
+            error instanceof Error &&
+            "statusCode" in error &&
+            typeof error.statusCode === "number" &&
+            [403, 404, 409].includes(error.statusCode)
+        ) {
+            return res.status(error.statusCode).json({
+                message: error.message
+            });
+        }
+
+        console.error("Booking cancellation failed:", error);
+
+        return res.status(500).json({
+            message: "Internal server error"
+        });
+
+    } finally {
+        if (session) {
+            await session.endSession();
+        }
+    }
 };
-
 export {
     bookTickets,
     addSeats,
