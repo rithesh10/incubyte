@@ -54,6 +54,7 @@ Edit `incubyte/.env` and set:
 DATABASE_URL=mongodb+srv://<username>:<password>@<cluster>/<database>
 JWT_SECRET=<a-long-random-secret>
 PORT=4000
+CORS_ORIGIN=http://localhost:5173
 ```
 
 Generate a random JWT secret with Node.js if needed:
@@ -69,7 +70,7 @@ npm run build
 npm run dev
 ```
 
-The API listens on `http://localhost:4000` by default.
+The API listens on `http://localhost:4000` by default. `CORS_ORIGIN` is a comma-separated allowlist of frontend origins; for example, use `http://localhost:5173` locally or set your deployed frontend origin in production.
 
 ### 2. Seed an administrator (optional)
 
