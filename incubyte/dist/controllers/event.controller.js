@@ -10,6 +10,18 @@ const EVENT_FIELDS = [
     "seatsAvailable"
 ];
 const SEARCH_FIELDS = ["name", "venue", "category"];
+function validateFutureEventDate(value) {
+    const parsedDate = value instanceof Date
+        ? new Date(value.getTime())
+        : new Date(value);
+    if (Number.isNaN(parsedDate.getTime())) {
+        return "dateAndTime must be a valid date";
+    }
+    if (parsedDate.getTime() <= Date.now()) {
+        return "dateAndTime must be in the future";
+    }
+    return null;
+}
 // ==================== HELPER FUNCTIONS ====================
 // Extract permitted fields to prevent unintended database updates.
 function extractEventFields(body) {
@@ -33,10 +45,9 @@ function validateEventCreation(data) {
         seatsAvailable == null) {
         return "Missing required event fields";
     }
-    const parsedDate = new Date(dateAndTime);
-    if (Number.isNaN(parsedDate.getTime())) {
-        return "dateAndTime must be a valid date";
-    }
+    const dateError = validateFutureEventDate(dateAndTime);
+    if (dateError)
+        return dateError;
     // Free events are permitted, but negative prices are not.
     if (typeof ticketPrice !== "number" ||
         !Number.isFinite(ticketPrice) ||
@@ -241,6 +252,12 @@ const updateEvent = async (req, res) => {
     try {
         const { id } = req.params;
         const updates = extractEventFields(req.body);
+        if (updates.dateAndTime !== undefined) {
+            const dateError = validateFutureEventDate(updates.dateAndTime);
+            if (dateError) {
+                return res.status(400).json({ message: dateError });
+            }
+        }
         if (Object.keys(updates).length === 0) {
             return res.status(400).json({
                 message: "No fields provided for update"

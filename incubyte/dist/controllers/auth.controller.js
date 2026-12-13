@@ -34,6 +34,12 @@ const register = async (req, res) => {
         });
     }
     catch (error) {
+        if (typeof error === "object" &&
+            error !== null &&
+            "code" in error &&
+            error.code === 11000) {
+            return res.status(409).json({ message: "Email is already registered" });
+        }
         console.error("User registration failed:", error);
         return res.status(500).json({ message: "Internal server error" });
     }
@@ -88,6 +94,12 @@ const updateProfile = async (req, res) => {
         return res.status(200).json({ message: "Profile updated successfully", user: toSafeUser(user) });
     }
     catch (error) {
+        if (typeof error === "object" &&
+            error !== null &&
+            "code" in error &&
+            error.code === 11000) {
+            return res.status(409).json({ message: "Email is already registered" });
+        }
         console.error("Profile update failed:", error);
         return res.status(500).json({ message: "Internal server error" });
     }

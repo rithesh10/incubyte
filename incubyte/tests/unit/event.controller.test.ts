@@ -111,6 +111,18 @@ describe("Event Controller", () => {
             );
         });
 
+        it("should reject an event date in the past", async () => {
+            req.body = {
+                ...eventData,
+                dateAndTime: new Date("2027-01-01T09:59:00Z")
+            };
+
+            await createEvent(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(400);
+            expect(mocks.create).not.toHaveBeenCalled();
+        });
+
 
         it("should reject duplicate event codes", async () => {
 
@@ -637,6 +649,16 @@ describe("Event Controller", () => {
                     event: updatedEvent
                 })
             );
+        });
+
+        it("should reject updating an event to a date in the past", async () => {
+            req.params = { id: mockEvent._id };
+            req.body = { dateAndTime: new Date("2027-01-01T09:59:00Z") };
+
+            await updateEvent(req, res as unknown as Response);
+
+            expect(res.status).toHaveBeenCalledWith(400);
+            expect(mocks.findByIdAndUpdate).not.toHaveBeenCalled();
         });
 
 

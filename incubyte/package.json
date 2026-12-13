@@ -9,6 +9,7 @@
   "scripts": {
     "build": "tsc",
     "dev": "node dist/index.js",
+    "seed:admin": "npm run build && node dist/scripts/seedAdmin.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
